@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sofa Customiser</title>
+<!--
+  SOFA CUSTOMISER – single-file, dependency-free (apart from three.js from a CDN).
+  Embed:   <iframe src="sofa-customiser/index.html" style="width:100%;height:760px;border:0"></iframe>
+  Events:  window "sofa:addtocart"  -> detail {config, price}   (also postMessage to parent)
+           window "sofa:swatch"     -> detail {config}
+  Config is saved in the URL hash so any design is shareable.
+-->
+<style>
+:root{
+  --bg:#f6f3ee; --panel:#ffffff; --ink:#1d1b19; --muted:#6d675f; --line:#e6e1d8;
+  --accent:#1d1b19; --accent-ink:#ffffff; --focus:#2f6fed; --chip:#f1ede6;
+  --stage-a:#f3efe8; --stage-b:#ddd5c8;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#171614; --panel:#201e1c; --ink:#f1ede6; --muted:#a29c92; --line:#36332e;
+    --accent:#f1ede6; --accent-ink:#1d1b19; --chip:#2a2825;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#171614; --panel:#201e1c; --ink:#f1ede6; --muted:#a29c92; --line:#36332e;
+  --accent:#f1ede6; --accent-ink:#1d1b19; --chip:#2a2825;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:minmax(0,1fr) 410px;height:100vh;min-height:640px}
+.stage{position:relative;overflow:hidden;background:radial-gradient(120% 90% at 50% 35%,var(--stage-a),var(--stage-b));transition:background .5s}
+.stage[data-bg="1"]{--stage-a:#efe4d4;--stage-b:#cdb89b}
+.stage[data-bg="2"]{--stage-a:#e4eadf;--stage-b:#b7c4b0}
+.stage[data-bg="3"]{--stage-a:#4a4f5c;--stage-b:#1f222b}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#gl:active{cursor:grabbing}
+
+.bar{position:absolute;display:flex;gap:6px;z-index:3}
+.bar.tl{top:14px;left:14px;flex-wrap:wrap;max-width:calc(100% - 140px)}
+.bar.tr{top:14px;right:14px}
+.bar.bl{bottom:14px;left:14px}
+.bar.br{bottom:14px;right:14px;align-items:center}
+.pill{border:1px solid rgba(0,0,0,.08);background:rgba(255,255,255,.82);backdrop-filter:blur(8px);color:#1d1b19;border-radius:999px;padding:7px 13px;font-size:13px;line-height:1;transition:.15s}
+.pill:hover{background:#fff}
+.pill[aria-pressed="true"],.pill.on{background:#1d1b19;color:#fff}
+.icon{width:36px;height:36px;padding:0;display:grid;place-items:center}
+.icon svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.hint{font-size:12.5px;color:#1d1b19;background:rgba(255,255,255,.75);backdrop-filter:blur(8px);padding:7px 12px;border-radius:999px;transition:opacity .4s}
+.hint.gone{opacity:0;pointer-events:none}
+.bgdots{display:flex;gap:7px;background:rgba(255,255,255,.75);backdrop-filter:blur(8px);padding:6px 9px;border-radius:999px}
+.bgdots button{width:20px;height:20px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.2);padding:0}
+.bgdots button[aria-pressed="true"]{box-shadow:0 0 0 2px #1d1b19}
+
+.hotspot{position:absolute;left:0;top:0;width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25);z-index:2;display:grid;place-items:center;transition:opacity .25s,transform .15s;padding:0}
+.hotspot::before{content:"";width:8px;height:8px;border-radius:50%;background:#1d1b19}
+.hotspot::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px solid rgba(255,255,255,.9);animation:pulse 2s infinite}
+.hotspot:hover{transform:scale(1.15)}
+.hotspot .tip{position:absolute;left:36px;white-space:nowrap;background:#1d1b19;color:#fff;font-size:12px;padding:5px 9px;border-radius:6px;opacity:0;pointer-events:none;transition:.15s}
+.hotspot:hover .tip,.hotspot:focus-visible .tip{opacity:1}
+.hotspot.hide{opacity:0;pointer-events:none}
+@keyframes pulse{0%{transform:scale(.8);opacity:1}100%{transform:scale(1.4);opacity:0}}
+@media (prefers-reduced-motion:reduce){.hotspot::after{animation:none}}
+
+.dim{position:absolute;left:0;top:0;z-index:2;font-size:12px;font-weight:600;background:#fff;color:#1d1b19;padding:3px 8px;border-radius:5px;box-shadow:0 1px 6px rgba(0,0,0,.2);transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap}
+.dim.hide{display:none}
+
+.loading{position:absolute;inset:0;display:grid;place-items:center;z-index:5;background:var(--bg);color:var(--muted);transition:opacity .5s}
+.loading.gone{opacity:0;pointer-events:none}
+
+/* ---------- panel ---------- */
+.panel{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.phead{padding:20px 22px 14px;border-bottom:1px solid var(--line)}
+.phead h1{margin:0;font-size:21px;letter-spacing:-.01em;font-weight:650}
+.phead p{margin:3px 0 0;color:var(--muted);font-size:13px}
+.steps{overflow:auto;flex:1;min-height:0}
+.step{border-bottom:1px solid var(--line)}
+.step>button.sh{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;padding:15px 22px;cursor:pointer}
+.step>button.sh:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.num{width:24px;height:24px;border-radius:50%;background:var(--chip);display:grid;place-items:center;font-size:12px;font-weight:600;flex:none}
+.stitle{font-weight:600;flex:1}
+.sval{color:var(--muted);font-size:13px;max-width:150px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chev{width:16px;height:16px;stroke:var(--muted);fill:none;stroke-width:2;transition:transform .2s;flex:none}
+.step.open .chev{transform:rotate(180deg)}
+.sbody{display:none;padding:2px 22px 20px}
+.step.open .sbody{display:block;animation:fade .25s}
+@keyframes fade{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.lbl{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:16px 0 8px}
+.lbl:first-child{margin-top:4px}
+
+.seg{display:grid;gap:7px;grid-template-columns:repeat(var(--n,3),1fr)}
+.opt{border:1.5px solid var(--line);background:transparent;border-radius:10px;padding:10px 8px;text-align:center;transition:.15s;display:flex;flex-direction:column;gap:2px}
+.opt:hover{border-color:var(--muted)}
+.opt[aria-checked="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.opt b{font-weight:600;font-size:13.5px}
+.opt small{color:var(--muted);font-size:11.5px;min-height:14px}
+
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tab{border:1.5px solid var(--line);background:transparent;border-radius:999px;padding:6px 12px;font-size:13px;white-space:nowrap}
+.tab[aria-selected="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.finfo{margin:12px 0 4px;font-size:13px;color:var(--muted)}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.tag{font-size:11px;padding:3px 8px;border-radius:999px;background:var(--chip);color:var(--ink)}
+.check{display:flex;align-items:center;gap:8px;font-size:13px;margin:12px 0 0;cursor:pointer}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(54px,1fr));gap:10px;margin-top:12px}
+.sw{aspect-ratio:1;border-radius:10px;border:0;padding:0;position:relative;background-size:80px;background-blend-mode:multiply;box-shadow:inset 0 0 0 1px rgba(0,0,0,.14);transition:transform .15s}
+.sw:hover{transform:scale(1.07)}
+.sw[aria-checked="true"]{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--accent)}
+.cname{font-weight:600;margin-top:14px;display:flex;justify-content:space-between;align-items:baseline}
+.cname span{color:var(--muted);font-weight:400;font-size:13px}
+.link{all:unset;cursor:pointer;color:var(--ink);text-decoration:underline;text-underline-offset:3px;font-size:13px}
+.link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.round{display:flex;gap:10px;flex-wrap:wrap}
+.round .sw{width:44px;aspect-ratio:1;flex:none}
+
+.pfoot{border-top:1px solid var(--line);padding:14px 22px 16px;background:var(--panel)}
+.price{display:flex;align-items:baseline;justify-content:space-between}
+.price b{font-size:26px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.price span{color:var(--muted);font-size:12.5px}
+.cta{width:100%;margin-top:10px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);padding:15px;font-weight:650;font-size:15.5px}
+.cta:hover{opacity:.9}
+.tools{display:flex;gap:4px;justify-content:space-between;margin-top:10px}
+.tools .link{font-size:12.5px;color:var(--muted)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:#1d1b19;color:#fff;padding:10px 16px;border-radius:10px;font-size:13.5px;opacity:0;pointer-events:none;transition:.3s;z-index:20}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media (max-width:900px){
+  .app{display:block;height:auto}
+  .stage{position:sticky;top:0;height:54vh;min-height:300px;z-index:4}
+  .panel{border-left:0}
+  .steps{overflow:visible}
+  .pfoot{position:sticky;bottom:0;z-index:4}
+  .bar.tl{max-width:none;right:0;left:10px;top:10px;flex-wrap:nowrap;overflow-x:auto;padding-right:10px;scrollbar-width:none}
+  .bar.tl .pill{padding:6px 10px;font-size:12px;flex:none}
+  .bar.tr{top:auto;bottom:10px;right:10px;flex-direction:row;gap:5px}
+  .bar.tr .icon{width:32px;height:32px}
+  .bar.br{display:none}
+  .hint{display:none}
+  .pfoot{padding:10px 18px 12px}
+  .price b{font-size:22px}.cta{padding:12px;margin-top:6px}.tools{display:none}
+  .phead{padding:14px 18px 10px}
+}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div class="app">
+  <section class="stage" id="stage" data-bg="0" aria-label="3D sofa preview">
+    <canvas id="gl" aria-label="Interactive 3D sofa. Drag to rotate, scroll to zoom." tabindex="0"></canvas>
+
+    <div class="bar tl" id="views" role="group" aria-label="Camera views"></div>
+    <div class="bar tr">
+      <button class="pill icon" id="btnRotate" aria-pressed="true" title="Auto-rotate"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+      <button class="pill icon" id="btnDims" aria-pressed="false" title="Show dimensions"><svg viewBox="0 0 24 24"><path d="M3 8v8M21 8v8M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></button>
+      <button class="pill icon" id="btnShot" title="Save image"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+      <button class="pill icon" id="btnFull" title="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    </div>
+    <div class="bar bl"><span class="hint" id="hint">Drag to rotate · Scroll to zoom · Tap ● to explore</span></div>
+    <div class="bar br"><div class="bgdots" id="bgdots" role="group" aria-label="Backdrop"></div></div>
+    <div id="overlay"></div>
+    <div class="loading" id="loading">Loading 3D viewer…</div>
+  </section>
+
+  <aside class="panel" aria-label="Customise your sofa">
+    <div class="phead">
+      <h1>The Hartley Sofa</h1>
+      <p>Made to order · build it your way</p>
+    </div>
+    <div class="steps" id="steps"></div>
+    <div class="pfoot">
+      <div class="price"><b id="price">$0</b><span id="ship">Free delivery · ships in 4–6 weeks</span></div>
+      <button class="cta" id="btnCart">Add to cart</button>
+      <div class="tools">
+        <button class="link" id="btnSwatch">Order free swatches</button>
+        <button class="link" id="btnShare">Copy link</button>
+        <button class="link" id="btnGlb">Export 3D (.glb)</button>
+        <button class="link" id="btnReset">Reset</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
+import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+
+/* ============================== DATA ============================== */
+const FABRICS = {
+  linen:{name:'Belgian Linen',kind:'linen',tier:0,tags:['Natural','Breathable'],
+    blurb:'Relaxed, textural weave that softens with age.',rough:.95,sheen:0,bump:.9,tile:.10,coat:0,
+    colors:[['Oat','#d9cfba'],['Ivory','#ece6d8'],['Sand','#c9b48f'],['Stone','#b7b2a6'],['Sage','#9ba58b'],['Slate Blue','#7b8b9c'],['Terracotta','#b66f50'],['Charcoal','#4b4b4d']]},
+  velvet:{name:'Cotton Velvet',kind:'velvet',tier:1,tags:['Luxe','Soft'],
+    blurb:'Deep, saturated colour with a soft directional sheen.',rough:.82,sheen:1,bump:.35,tile:.09,coat:0,
+    colors:[['Emerald','#21604b'],['Midnight','#202c4c'],['Blush','#dbaaa3'],['Mustard','#c9942f'],['Plum','#5d3150'],['Graphite','#3c3e44'],['Rust','#9b4b2d'],['Cream','#e7ddc9']]},
+  boucle:{name:'Bouclé',kind:'boucle',tier:1,tags:['Trending','Textured'],
+    blurb:'Looped yarn with a cosy, sculptural feel.',rough:1,sheen:0,bump:1.4,tile:.14,coat:0,
+    colors:[['Ivory','#ece6da'],['Oatmilk','#d5c8b3'],['Taupe','#a99b89'],['Clay','#b98b74'],['Forest','#46594c'],['Ink','#30333a']]},
+  perf:{name:'Performance Weave',kind:'twill',tier:0,tags:['Pet-friendly','Stain-resistant','Kid-proof'],
+    blurb:'Tight, tough weave that shrugs off spills and claws.',rough:.9,sheen:0,bump:.6,tile:.08,coat:0,
+    colors:[['Pebble','#9d9b95'],['Fog','#c9cdd0'],['Camel','#b18b5d'],['Olive','#6e704a'],['Navy','#304059'],['Espresso','#4c3b31']]},
+  leather:{name:'Top-Grain Leather',kind:'leather',tier:2,tags:['Pet-friendly','Premium','Ages beautifully'],
+    blurb:'Full aniline hide that builds a rich patina.',rough:.52,sheen:0,bump:.35,tile:.16,coat:.22,
+    colors:[['Cognac','#9d5b2f'],['Tan','#bb8b5b'],['Black','#1f1f21'],['Ivory','#e7e0d1'],['Oxblood','#58251f'],['Grey','#6f6f6d']]}
+};
+const FINISHES = [['Walnut','#5c3d2a','wood'],['Oak','#b78d5c','wood'],['Matte Black','#1d1d1f','paint'],['Brushed Brass','#b99a58','metal']];
+const ACCENTS = [['Oat','#d9cfba'],['Terracotta','#b66f50'],['Forest','#46594c'],['Navy','#304059'],['Mustard','#c9942f'],['Blush','#dbaaa3']];
+const BACKDROPS = ['#e9e3d8','#d9c7ac','#c8d3c1','#34373f'];
+
+const OPTS = {
+  seats:{label:'Seats',items:[[2,'2 seat'],[3,'3 seat'],[4,'4 seat']]},
+  chaise:{label:'Chaise',items:[['none','None'],['left','Left'],['right','Right']]},
+  width:{label:'Seat width',items:[['compact','Compact','26″'],['standard','Standard','29″'],['generous','Generous','33″']]},
+  depth:{label:'Seat depth',items:[['standard','Standard','37″'],['deep','Deep lounge','42″']]},
+  arms:{label:'Arm style',items:[['track','Track','Clean, square'],['rolled','Rolled','Classic'],['slim','Slim','Low profile'],['none','Armless','Open sides']]},
+  back:{label:'Back style',items:[['pillow','Pillow back','Relaxed'],['tight','Tight back','Tailored'],['channel','Channel','Sculpted']]},
+  fill:{label:'Cushion fill',items:[['plush','Down blend','Sink-in soft'],['firm','High-resilience foam','Supportive']]},
+  legs:{label:'Leg style',items:[['tapered','Tapered'],['block','Block'],['brass','Slim rod'],['plinth','Plinth']]},
+  pillows:{label:'Throw pillows',items:[['none','None'],['two','Set of two']]}
+};
+const DEFAULTS = {fabric:'linen',color:0,seats:3,chaise:'none',width:'standard',depth:'standard',arms:'track',back:'pillow',fill:'plush',legs:'tapered',finish:0,pillows:'two',accent:1,bg:0};
+const state = {...DEFAULTS};
+
+function price(s){
+  const f=FABRICS[s.fabric];
+  let p=790 + s.seats*330;
+  p += s.seats*[0,90,420][f.tier];
+  if(s.chaise!=='none') p+=390;
+  p += {rolled:80,slim:0,track:0,none:-60}[s.arms];
+  p += {compact:-40,standard:0,generous:60}[s.width];
+  p += s.depth==='deep'?120:0;
+  p += s.fill==='plush'?140:0;
+  p += {tapered:40,block:0,brass:60,plinth:20}[s.legs];
+  p += s.back==='channel'?60:0;
+  p += s.pillows==='two'?70:0;
+  return p;
+}
+const money = n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(n);
+
+/* ============================== HELPERS ============================== */
+const $=(s,r=document)=>r.querySelector(s);
+const el=(t,a={},...kids)=>{const e=document.createElement(t);
+  for(const[k,v]of Object.entries(a)){ if(k==='class')e.className=v; else if(k.startsWith('on'))e.addEventListener(k.slice(2),v); else if(v!==false&&v!=null)e.setAttribute(k,v===true?'':v); }
+  for(const c of kids.flat()) if(c!=null) e.append(c.nodeType?c:document.createTextNode(c)); return e;};
+function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2200);}
+function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+
+/* ============================== PROCEDURAL FABRIC TEXTURES ============================== */
+// Greyscale, tileable, average ≈ 0.9 so material.color reads true to the swatch.
+const S=256;
+function wrap(g,fn){for(const dx of[-S,0,S])for(const dy of[-S,0,S])fn(dx,dy);}
+function makeCanvas(kind){
+  const c=document.createElement('canvas');c.width=c.height=S;const g=c.getContext('2d');const r=mulberry(kind.length*97+3);
+  const grey=v=>{v=Math.max(0,Math.min(255,v|0));return `rgb(${v},${v},${v})`;};
+  g.fillStyle=grey(236);g.fillRect(0,0,S,S);
+  if(kind==='linen'){
+    for(let y=0;y<S;y+=2){g.fillStyle=grey(205+r()*50);g.fillRect(0,y,S,1);}
+    g.globalAlpha=.55;for(let x=0;x<S;x+=2){g.fillStyle=grey(190+r()*65);g.fillRect(x,0,1,S);}
+    g.globalAlpha=.4;for(let i=0;i<260;i++){const x=r()*S,y=r()*S,l=8+r()*28,dark=r()<.5;g.fillStyle=dark?grey(190):grey(255);wrap(g,(dx,dy)=>g.fillRect(x+dx,y+dy,l,1+(r()<.3?1:0)));}
+    g.globalAlpha=.3;for(let i=0;i<120;i++){const x=r()*S,y=r()*S,l=6+r()*20;g.fillStyle=r()<.5?grey(190):grey(255);wrap(g,(dx,dy)=>g.fillRect(x+dx,y+dy,1,l));}
+  }else if(kind==='twill'){
+    const im=g.getImageData(0,0,S,S),d=im.data;
+    for(let y=0;y<S;y++)for(let x=0;x<S;x++){const i=(y*S+x)*4;let v=(((x+y)>>1)%4<2)?248:212;v+=(r()-.5)*14;d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;}
+    g.putImageData(im,0,0);
+  }else if(kind==='velvet'){
+    const im=g.getImageData(0,0,S,S),d=im.data;
+    for(let y=0;y<S;y++)for(let x=0;x<S;x++){const i=(y*S+x)*4;const v=232+(r()-.5)*34+Math.sin(x*.08)*3+Math.cos(y*.11)*3;d[i]=d[i+1]=d[i+2]=v;d[i+3]=255;}
+    g.putImageData(im,0,0);
+  }else if(kind==='boucle'){
+    g.fillStyle=grey(200);g.fillRect(0,0,S,S);
+    for(let i=0;i<4200;i++){const x=r()*S,y=r()*S,rad=2+r()*4,a=r()*6.28,len=2+r()*3.6;
+      wrap(g,(dx,dy)=>{g.lineWidth=2.4;g.lineCap='round';
+        g.strokeStyle=grey(110+r()*30);g.globalAlpha=.55;g.beginPath();g.arc(x+dx+1.2,y+dy+1.4,rad,a,a+len);g.stroke();
+        g.strokeStyle=grey(236+r()*19);g.globalAlpha=.95;g.beginPath();g.arc(x+dx,y+dy,rad,a,a+len);g.stroke();});}
+    g.globalAlpha=1;
+  }else if(kind==='leather'){
+    g.fillStyle=grey(200);g.fillRect(0,0,S,S);
+    for(let i=0;i<1100;i++){const x=r()*S,y=r()*S,rad=4+r()*5;
+      wrap(g,(dx,dy)=>{const gr=g.createRadialGradient(x+dx,y+dy,0,x+dx,y+dy,rad);gr.addColorStop(0,grey(252));gr.addColorStop(.7,grey(228));gr.addColorStop(1,grey(150));g.fillStyle=gr;g.beginPath();g.arc(x+dx,y+dy,rad,0,6.283);g.fill();});}
+    g.globalAlpha=.22;g.strokeStyle=grey(90);g.lineWidth=1;
+    for(let i=0;i<45;i++){const x=r()*S,y=r()*S;wrap(g,(dx,dy)=>{g.beginPath();g.moveTo(x+dx,y+dy);g.bezierCurveTo(x+dx+30*r(),y+dy+30*r(),x+dx+60*r(),y+dy+(r()-.5)*40,x+dx+80*r(),y+dy+(r()-.5)*60);g.stroke();});}
+    g.globalAlpha=1;
+  }
+  return c;
+}
+function makeWoodCanvas(){
+  const c=document.createElement('canvas');c.width=128;c.height=256;const g=c.getContext('2d');const r=mulberry(11);
+  g.fillStyle='#e8e8e8';g.fillRect(0,0,128,256);
+  for(let i=0;i<260;i++){const x=r()*128,v=170+r()*80;g.strokeStyle=`rgba(${v|0},${v|0},${v|0},${.2+r()*.5})`;g.lineWidth=.5+r()*2;g.beginPath();g.moveTo(x,0);g.bezierCurveTo(x+(r()-.5)*10,80,x+(r()-.5)*10,170,x+(r()-.5)*6,256);g.stroke();}
+  return c;
+}
+
+/* ============================== THREE SETUP ============================== */
+const stage=$('#stage'), canvas=$('#gl');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.NeutralToneMapping; renderer.toneMappingExposure=1.0;
+const scene=new THREE.Scene();
+const pm=new THREE.PMREMGenerator(renderer);
+scene.environment=pm.fromScene(new RoomEnvironment(),0.04).texture; scene.environmentIntensity=.5;
+
+const camera=new THREE.PerspectiveCamera(32,1,.1,60);
+const controls=new OrbitControls(camera,canvas);
+controls.enableDamping=true; controls.dampingFactor=.08; controls.enablePan=false;
+controls.minPolarAngle=.2; controls.maxPolarAngle=Math.PI/2-.02; controls.autoRotateSpeed=.8; controls.autoRotate=true;
+
+const key=new THREE.DirectionalLight(0xfff4e6,2.2); key.position.set(3,5,3.5); key.castShadow=true;
+key.shadow.mapSize.set(2048,2048); Object.assign(key.shadow.camera,{left:-3,right:3,top:3,bottom:-3,near:.5,far:14}); key.shadow.bias=-.0004; key.shadow.normalBias=.02;
+scene.add(key, new THREE.HemisphereLight(0xffffff,0xb8a88f,.55));
+const fillL=new THREE.DirectionalLight(0xdde8ff,.6); fillL.position.set(-4,2.5,-2); scene.add(fillL);
+
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(30,30),new THREE.ShadowMaterial({opacity:.28}));
+ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+
+/* ---- materials ---- */
+const maxAniso=renderer.capabilities.getMaxAnisotropy();
+const texCache={};
+function getTex(kind){ if(texCache[kind])return texCache[kind];
+  const t=new THREE.CanvasTexture(makeCanvas(kind)); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; t.anisotropy=maxAniso; return texCache[kind]=t; }
+const fabricMat=new THREE.MeshPhysicalMaterial({color:'#d9cfba',roughness:.95,sheen:0,sheenRoughness:.5,sheenColor:new THREE.Color('#fff')});
+const pillowTexel=new THREE.CanvasTexture(makeCanvas('velvet')); pillowTexel.wrapS=pillowTexel.wrapT=THREE.RepeatWrapping; pillowTexel.colorSpace=THREE.SRGBColorSpace; pillowTexel.anisotropy=maxAniso; pillowTexel.repeat.set(1/.09,1/.09);
+const pillowMat=new THREE.MeshPhysicalMaterial({color:'#b66f50',map:pillowTexel,bumpMap:pillowTexel,bumpScale:.35,roughness:.8,sheen:1,sheenRoughness:.5,sheenColor:new THREE.Color('#fff')});
+const woodTex=new THREE.CanvasTexture(makeWoodCanvas()); woodTex.wrapS=woodTex.wrapT=THREE.RepeatWrapping; woodTex.colorSpace=THREE.SRGBColorSpace; woodTex.repeat.set(2,1);
+const legMat=new THREE.MeshStandardMaterial({color:'#5c3d2a',roughness:.55});
+
+const curColor=new THREE.Color('#d9cfba'), tgtColor=new THREE.Color('#d9cfba');
+const curPillow=new THREE.Color('#b66f50'), tgtPillow=new THREE.Color('#b66f50');
+let preview=null;
+function applyFabric(){
+  const fk=preview?preview.fabric:state.fabric, ci=preview?preview.color:state.color;
+  const f=FABRICS[fk], t=getTex(f.kind);
+  t.repeat.set(1/f.tile,1/f.tile);
+  Object.assign(fabricMat,{map:t,bumpMap:t,bumpScale:f.bump,roughness:f.rough,sheen:f.sheen,clearcoat:f.coat,clearcoatRoughness:.45});
+  fabricMat.needsUpdate=true;
+  tgtColor.set(f.colors[Math.min(ci,f.colors.length-1)][1]);
+}
+function applyLegs(){
+  const [,hex,type]=FINISHES[state.finish];
+  legMat.color.set(hex);
+  legMat.map = type==='wood'?woodTex:null;
+  legMat.metalness = type==='metal'?1:0; legMat.roughness = type==='metal'?.32:type==='paint'?.6:.55;
+  legMat.needsUpdate=true;
+}
+function applyPillow(){ tgtPillow.set(ACCENTS[state.accent][1]); }
+
+/* ============================== SOFA BUILDER ============================== */
+const sofa=new THREE.Group(); scene.add(sofa);
+let hotspotData=[]; let bbox=new THREE.Box3(); let center=new THREE.Vector3(0,.4,0);
+
+function metricUV(geo){ // world-scale UVs so weave size stays constant regardless of part size
+  const p=geo.attributes.position,n=geo.attributes.normal,uv=geo.attributes.uv;
+  for(let i=0;i<p.count;i++){const ax=Math.abs(n.getX(i)),ay=Math.abs(n.getY(i)),az=Math.abs(n.getZ(i));
+    if(ax>=ay&&ax>=az)uv.setXY(i,p.getZ(i),p.getY(i)); else if(ay>=az)uv.setXY(i,p.getX(i),p.getZ(i)); else uv.setXY(i,p.getX(i),p.getY(i));}
+  uv.needsUpdate=true; return geo;
+}
+function part(geo,mat,x,y,z,rot){ const m=new THREE.Mesh(geo,mat); m.position.set(x,y,z); if(rot)m.rotation.set(...rot); m.castShadow=m.receiveShadow=true; sofa.add(m); return m; }
+function rbox(w,h,d,r,mat,x,y,z,rot){ r=Math.max(.004,Math.min(r,Math.min(w,h,d)/2-.002)); return part(metricUV(new RoundedBoxGeometry(w,h,d,4,r)),mat,x,y,z,rot); }
+
+function build(){
+  sofa.traverse(o=>{if(o.geometry)o.geometry.dispose();}); sofa.clear(); hotspotData=[];
+  const s=state, M=fabricMat;
+  const seatW={compact:.66,standard:.74,generous:.84}[s.width];
+  const D={standard:.95,deep:1.07}[s.depth];
+  const armW={track:.17,rolled:.2,slim:.09,none:0}[s.arms];
+  const armTop={track:.64,rolled:.67,slim:.58,none:0}[s.arms];
+  const legH={tapered:.17,block:.09,brass:.15,plinth:.04}[s.legs];
+  const n=s.seats, ext=s.chaise==='none'?0:.72;
+  const seatTop=.46, t=s.fill==='plush'?.2:.15, cr=s.fill==='plush'?.08:.045;
+  const baseTop=seatTop-t, baseH=baseTop-legH, backT=.2;
+  const inner=n*seatW, W=inner+2*armW, x0=-W/2;
+  const chaiseIdx=s.chaise==='left'?0:s.chaise==='right'?n-1:-1;
+  const seatX=i=>x0+armW+seatW*(i+.5);
+  const zB=-D/2, zF=D/2;
+
+  // base + back frame
+  rbox(W,baseH,D,.02,M,0,legH+baseH/2,0);
+  if(ext) rbox(seatW,baseH,ext+.02,.02,M,seatX(chaiseIdx),legH+baseH/2,zF+ext/2);
+  const frameTop=seatTop+.32;
+  rbox(W,frameTop-legH,backT,.03,M,0,legH+(frameTop-legH)/2,zB+backT/2);
+
+  // seat cushions
+  for(let i=0;i<n;i++){
+    const e=i===chaiseIdx?ext:0, zf=zF-.004+e, zb=zB+backT+.004, d=zf-zb;
+    rbox(seatW-.014,t,d,cr,M,seatX(i),seatTop-t/2,(zf+zb)/2);
+  }
+  // back cushions
+  const tilt=-.17, bh=.47, bz=zB+backT+.07;
+  for(let i=0;i<n;i++){
+    const cx=seatX(i), w=seatW-.03, y=seatTop+bh/2-.005;
+    if(s.back==='pillow') rbox(w,bh,.21,.085,M,cx,y,bz,[tilt,0,0]);
+    else if(s.back==='tight') rbox(w,bh+.02,.15,.05,M,cx,y,bz-.01,[tilt,0,0]);
+    else { const k=3,cw=w/k; for(let j=0;j<k;j++) rbox(cw-.006,bh+.01,.17,.07,M,cx-w/2+cw*(j+.5),y,bz-.005,[tilt,0,0]); }
+  }
+  // arms
+  if(s.arms!=='none'){
+    for(const side of[-1,1]){
+      const isChaise=(side<0&&chaiseIdx===0)||(side>0&&chaiseIdx===n-1&&n>0);
+      const L=D+(isChaise?ext:0), zc=(isChaise?ext/2:0), ax=side*(W/2-armW/2);
+      if(s.arms==='rolled'){
+        const R=(armW+.04)/2, cyH=armTop-R;
+        rbox(armW,cyH-legH,L,.03,M,ax,legH+(cyH-legH)/2,zc);
+        const cg=metricUV(new THREE.CylinderGeometry(R,R,L,32,1)); cg.rotateX(Math.PI/2);
+        part(cg,M,ax,cyH,zc);
+      } else rbox(armW,armTop-legH,L,s.arms==='slim'?.025:.045,M,ax,legH+(armTop-legH)/2,zc);
+    }
+  }
+  // legs
+  if(s.legs==='plinth'){ rbox(W-.08,legH+.02,D+(ext?ext:0)-.08,.01,legMat,0,legH/2,ext/2*(chaiseIdx<0?0:1)); }
+  else{
+    const lx=W/2-.1, zb=zB+.1, zf=zF-.1, zfx=zF+ext-.1; const pts=[[-lx,zb],[lx,zb],[-lx,zf],[lx,zf]];
+    if(ext){ const side=chaiseIdx===0?-1:1; pts.splice(side<0?2:3,1); pts.push([side*lx,zfx]); pts.push([side*(W/2-armW-seatW),zfx]); pts.push([side*(W/2-armW-seatW),zf]); }
+    if(W>2.3){ pts.push([0,zb],[0,zf]); }
+    for(const [x,z] of pts){
+      let g,rot;
+      if(s.legs==='tapered'){ g=new THREE.CylinderGeometry(.032,.019,legH+.01,14); part(g,legMat,x,legH/2,z,[(z>0?1:-1)*.08,0,(x>0?-1:1)*.08]); }
+      else if(s.legs==='block'){ part(new THREE.BoxGeometry(.075,legH+.01,.075),legMat,x,legH/2,z); }
+      else { part(new THREE.CylinderGeometry(.013,.013,legH+.01,12),legMat,x,legH/2,z); }
+    }
+  }
+  // throw pillows
+  if(s.pillows==='two'){
+    const free=[...Array(n).keys()].filter(i=>i!==chaiseIdx);
+    const picks=free.length>1?[free[0],free[free.length-1]]:[free[0]];
+    picks.forEach((i,k)=>{ const side=k===0?-1:1; const px=seatX(i)+side*(seatW/2-.2)*(free.length>1?1:0);
+      const m=rbox(.44,.42,.15,.065,pillowMat,px,seatTop+.2,zB+backT+.3,[-.42,side*.28,side*.05]); });
+  }
+  // measurements + hotspots
+  bbox.setFromObject(sofa); bbox.getCenter(center); center.y=.4;
+  const sz=bbox.getSize(new THREE.Vector3());
+  hotspotData=[
+    {id:'fabric',label:'Fabric',pos:new THREE.Vector3(seatX(Math.floor(n/2)),seatTop,zF+(Math.floor(n/2)===chaiseIdx?ext:0)-.2),step:'fabric',look:[0.5,.7,1.1]},
+    {id:'arms',label:'Arm style',pos:new THREE.Vector3(W/2-armW/2,(s.arms==='none'?seatTop:armTop),zF-.12),step:'arms',look:[1.3,.7,1.0]},
+    {id:'back',label:'Back & comfort',pos:new THREE.Vector3(seatX(Math.max(0,Math.floor((n-1)/2))),seatTop+.5,zB+backT+.16),step:'comfort',look:[0.2,.5,1.4]},
+    {id:'legs',label:'Legs',pos:new THREE.Vector3(-W/2+.1,legH/2,zF-.1),step:'legs',look:[-.9,.15,1.0]}
+  ];
+  buildDims(sz,W,D+ext,frameTop);
+  document.dispatchEvent(new CustomEvent('built',{detail:{W,D:D+ext}}));
+  return {W,D:D+ext};
+}
+
+/* ---- dimension overlay ---- */
+const dimLines=new THREE.Group(); scene.add(dimLines); dimLines.visible=false;
+let dimLabels=[]; let dimsOn=false;
+function buildDims(sz){
+  dimLines.traverse(o=>{if(o.geometry)o.geometry.dispose();}); dimLines.clear(); dimLabels.forEach(l=>l.remove()); dimLabels=[];
+  const b=bbox, off=.14;
+  const defs=[
+    {a:[b.min.x,.002,b.max.z+off],b:[b.max.x,.002,b.max.z+off],txt:sz.x},
+    {a:[b.max.x+off,.002,b.min.z],b:[b.max.x+off,.002,b.max.z],txt:sz.z},
+    {a:[b.min.x-off,0,b.max.z],b:[b.min.x-off,sz.y,b.max.z],txt:sz.y}
+  ];
+  const mat=new THREE.LineBasicMaterial({color:0x6d675f,depthTest:false,transparent:true});
+  for(const d of defs){
+    const A=new THREE.Vector3(...d.a),B=new THREE.Vector3(...d.b);
+    const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([A,B]),mat); l.renderOrder=10; dimLines.add(l);
+    const e=el('div',{class:'dim hide'},`${Math.round(d.txt/.0254)}″ · ${Math.round(d.txt*100)} cm`);
+    $('#overlay').append(e); dimLabels.push(e); e._p=A.clone().add(B).multiplyScalar(.5);
+  }
+}
+
+/* ============================== CAMERA ============================== */
+let fitDist=4, tween=null;
+const VIEWS={
+  Angle:{dir:[.62,.34,.7]}, Front:{dir:[0,.2,1]}, Side:{dir:[1,.2,.02]}, Back:{dir:[-.35,.3,-1]}, Top:{dir:[0,1,.35]}
+};
+function distFor(W,D){ const asp=stage.clientWidth/Math.max(1,stage.clientHeight); const d=Math.max(3.4,2.3+W*1.0+D*.55); return asp<1?d*(1+(1-asp)*.9):d; }
+function goView(dir,dist=fitDist,dur=1000){
+  const v=new THREE.Vector3(...dir).normalize().multiplyScalar(dist).add(center);
+  flyTo(v,center.clone(),dur);
+}
+function flyTo(pos,target,dur=900){ tween={t0:performance.now(),dur,p0:camera.position.clone(),q0:controls.target.clone(),p1:pos,q1:target}; }
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+controls.addEventListener('start',()=>{tween=null;stopAuto();hint(true);});
+let idleT; controls.addEventListener('end',()=>{ if(autoWanted){clearTimeout(idleT);idleT=setTimeout(()=>{if(autoWanted)controls.autoRotate=true;},5000);} });
+let autoWanted=true; function stopAuto(){controls.autoRotate=false;clearTimeout(idleT);}
+function hint(gone){$('#hint').classList.toggle('gone',gone);}
+
+/* ============================== UI ============================== */
+const steps=[
+  {id:'fabric',title:'Fabric & colour',val:()=>`${FABRICS[state.fabric].colors[state.color][0]} ${FABRICS[state.fabric].name}`},
+  {id:'shape',title:'Size & layout',val:()=>`${state.seats}-seat${state.chaise!=='none'?' + chaise':''}`},
+  {id:'arms',title:'Arms',val:()=>OPTS.arms.items.find(i=>i[0]===state.arms)[1]},
+  {id:'comfort',title:'Back & comfort',val:()=>OPTS.back.items.find(i=>i[0]===state.back)[1]},
+  {id:'legs',title:'Legs & finish',val:()=>`${OPTS.legs.items.find(i=>i[0]===state.legs)[1]} · ${FINISHES[state.finish][0]}`},
+  {id:'pillows',title:'Throw pillows',val:()=>state.pillows==='two'?`Two · ${ACCENTS[state.accent][0]}`:'None'}
+];
+let openStep='fabric', petOnly=false;
+const patUrl={}; function pat(kind){return patUrl[kind]||(patUrl[kind]=`url(${makeCanvas(kind).toDataURL()})`);}
+
+function seg(key){
+  const o=OPTS[key], base=price(state);
+  const g=el('div',{class:'seg',role:'radiogroup','aria-label':o.label,style:`--n:${o.items.length>3?2:o.items.length}`});
+  for(const [v,label,sub] of o.items){
+    const delta=price({...state,[key]:v})-base;
+    const small=sub??'';
+    const d=delta===0?'':(delta>0?'+':'−')+money(Math.abs(delta));
+    g.append(el('button',{class:'opt',role:'radio','aria-checked':String(state[key]===v),onclick:()=>set({[key]:v})},
+      el('b',{},label), el('small',{},[small,d].filter(Boolean).join(small&&d?' · ':''))));
+  }
+  return [el('div',{class:'lbl'},o.label),g];
+}
+function fabricBody(){
+  const f=FABRICS[state.fabric], root=el('div');
+  const keys=Object.keys(FABRICS).filter(k=>!petOnly||FABRICS[k].tags.includes('Pet-friendly'));
+  const tabs=el('div',{class:'tabs',role:'tablist','aria-label':'Fabric collections'});
+  for(const k of keys) tabs.append(el('button',{class:'tab',role:'tab','aria-selected':String(k===state.fabric),onclick:()=>set({fabric:k,color:0})},FABRICS[k].name));
+  root.append(tabs,
+    el('label',{class:'check'},el('input',{type:'checkbox',...(petOnly?{checked:true}:{}),onchange:e=>{petOnly=e.target.checked;if(petOnly&&!FABRICS[state.fabric].tags.includes('Pet-friendly'))set({fabric:'perf',color:0});else renderSteps();}}),'Show pet-friendly fabrics only'),
+    el('p',{class:'finfo'},f.blurb+(f.tier?` Adds ${money(f.tier===1?90:420)} per seat.`:'')),
+    el('div',{class:'tags'},f.tags.map(t=>el('span',{class:'tag'},t))));
+  const sw=el('div',{class:'swatches',role:'radiogroup','aria-label':'Colour'});
+  f.colors.forEach(([name,hex],i)=>{
+    const b=el('button',{class:'sw',role:'radio','aria-checked':String(i===state.color),'aria-label':name,title:name,
+      style:`background-color:${hex};background-image:${pat(f.kind)}`,
+      onclick:()=>{preview=null;set({color:i});},
+      onpointerenter:e=>{if(e.pointerType==='mouse'){preview={fabric:state.fabric,color:i};applyFabric();$('#cn').textContent=name+' (preview)';}},
+      onpointerleave:e=>{if(preview){preview=null;applyFabric();$('#cn').textContent=f.colors[state.color][0];}}});
+    sw.append(b);
+  });
+  root.append(sw, el('div',{class:'cname'},el('span',{id:'cn',style:'color:var(--ink);font-weight:600;font-size:15px'},f.colors[state.color][0]),el('button',{class:'link',onclick:orderSwatch},'Order free swatch')));
+  return root;
+}
+function shapeBody(){ const r=el('div'); r.append(...seg('seats'),...seg('chaise'),...seg('width'),...seg('depth')); return r; }
+function armsBody(){ const r=el('div'); r.append(...seg('arms')); return r; }
+function comfortBody(){ const r=el('div'); r.append(...seg('back'),...seg('fill')); return r; }
+function legsBody(){
+  const r=el('div'); r.append(...seg('legs'),el('div',{class:'lbl'},'Finish'));
+  const g=el('div',{class:'round',role:'radiogroup','aria-label':'Leg finish'});
+  FINISHES.forEach(([n,hex],i)=>g.append(el('button',{class:'sw',role:'radio','aria-checked':String(i===state.finish),title:n,'aria-label':n,style:`background:${hex};${i===3?'background:linear-gradient(135deg,#d9c07e,#9a7d3e)':''}`,onclick:()=>set({finish:i})})));
+  r.append(g,el('div',{class:'cname'},el('span',{style:'color:var(--ink);font-weight:600;font-size:15px'},FINISHES[state.finish][0]))); return r;
+}
+function pillowsBody(){
+  const r=el('div'); r.append(...seg('pillows'));
+  if(state.pillows==='two'){
+    r.append(el('div',{class:'lbl'},'Accent colour'));
+    const g=el('div',{class:'round',role:'radiogroup','aria-label':'Pillow colour'});
+    ACCENTS.forEach(([n,hex],i)=>g.append(el('button',{class:'sw',role:'radio','aria-checked':String(i===state.accent),title:n,'aria-label':n,style:`background-color:${hex};background-image:${pat('velvet')}`,onclick:()=>set({accent:i})})));
+    r.append(g);
+  }
+  return r;
+}
+const BODIES={fabric:fabricBody,shape:shapeBody,arms:armsBody,comfort:comfortBody,legs:legsBody,pillows:pillowsBody};
+
+function renderSteps(){
+  const host=$('#steps'), sc=host.scrollTop; host.replaceChildren();
+  steps.forEach((s,i)=>{
+    const open=openStep===s.id;
+    const sec=el('div',{class:'step'+(open?' open':'')},
+      el('button',{class:'sh','aria-expanded':String(open),'aria-controls':'b-'+s.id,onclick:()=>{openStep=open?null:s.id;renderSteps();}},
+        el('span',{class:'num'},String(i+1)),el('span',{class:'stitle'},s.title),el('span',{class:'sval'},s.val()),
+        (()=>{const n=document.createElementNS('http://www.w3.org/2000/svg','svg');n.setAttribute('viewBox','0 0 24 24');n.setAttribute('class','chev');n.innerHTML='<path d="M6 9l6 6 6-6"/>';return n;})()),
+      el('div',{class:'sbody',id:'b-'+s.id,role:'region'},open?BODIES[s.id]():null));
+    host.append(sec);
+  });
+  host.scrollTop=sc;
+}
+function openAndScroll(id){ openStep=id; renderSteps(); $('#steps').querySelector('.step.open')?.scrollIntoView({behavior:'smooth',block:'nearest'}); }
+
+let lastDims=null, lastDist=null;
+function set(patch,{skipHash}={}){
+  const prev={...state}; Object.assign(state,patch);
+  const structural=['seats','chaise','width','depth','arms','back','fill','legs','pillows'].some(k=>prev[k]!==state[k]);
+  if(structural){ lastDims=build(); refit(); buildHotspots(); }
+  applyFabric(); applyLegs(); applyPillow(); renderSteps(); updatePrice(); if(!skipHash) saveHash();
+  document.dispatchEvent(new CustomEvent('cfg'));
+}
+function refit(){
+  const nd=distFor(lastDims.W,lastDims.D);
+  if(lastDist==null){ lastDist=nd; fitDist=nd; return; }
+  const ratio=nd/lastDist; lastDist=nd; fitDist=nd;
+  const dirv=camera.position.clone().sub(controls.target); const np=center.clone().add(dirv.multiplyScalar(ratio));
+  flyTo(np,center.clone(),700);
+  controls.maxDistance=nd*1.9; controls.minDistance=1.0;
+}
+function updatePrice(){ const p=price(state); const e=$('#price'); e.textContent=money(p); }
+
+/* ---- hotspots ---- */
+let hotEls=[];
+function buildHotspots(){
+  hotEls.forEach(h=>h.el.remove()); hotEls=[];
+  hotspotData.forEach(h=>{
+    const b=el('button',{class:'hotspot','aria-label':'Customise '+h.label,onclick:()=>{
+      stopAuto(); openAndScroll(h.step);
+      const p=h.pos.clone(); const off=new THREE.Vector3(...h.look).normalize().multiplyScalar(1.6);
+      flyTo(p.clone().add(off),p.clone().setY(Math.max(.3,p.y-.05)),1000);
+    }},el('span',{class:'tip'},h.label));
+    $('#overlay').append(b); hotEls.push({el:b,h});
+  });
+}
+
+/* ---- toolbar ---- */
+const vbar=$('#views');
+Object.entries(VIEWS).forEach(([n,v])=>vbar.append(el('button',{class:'pill',onclick:()=>{stopAuto();autoWanted=false;$('#btnRotate').setAttribute('aria-pressed','false');goView(v.dir);}},n)));
+$('#btnRotate').onclick=e=>{autoWanted=!autoWanted;controls.autoRotate=autoWanted;e.currentTarget.setAttribute('aria-pressed',String(autoWanted));};
+$('#btnDims').onclick=e=>{dimsOn=!dimsOn;dimLines.visible=dimsOn;e.currentTarget.setAttribute('aria-pressed',String(dimsOn));dimLabels.forEach(l=>l.classList.toggle('hide',!dimsOn));};
+$('#btnFull').onclick=()=>{ if(document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen?.().catch(()=>toast('Fullscreen not available here')); };
+$('#btnShot').onclick=()=>{
+  renderer.render(scene,camera);
+  const c=document.createElement('canvas');c.width=canvas.width;c.height=canvas.height;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(c.width/2,c.height*.35,0,c.width/2,c.height*.35,c.width*.7);gr.addColorStop(0,'#f3efe8');gr.addColorStop(1,BACKDROPS[state.bg]);
+  g.fillStyle=gr;g.fillRect(0,0,c.width,c.height);g.drawImage(canvas,0,0);
+  c.toBlob(b=>{const a=el('a',{href:URL.createObjectURL(b),download:'my-sofa.png'});a.click();toast('Image saved');});
+};
+const bgd=$('#bgdots');
+BACKDROPS.forEach((c,i)=>bgd.append(el('button',{style:`background:${c}`,'aria-label':['Studio','Warm','Sage','Dusk'][i]+' backdrop','aria-pressed':String(i===state.bg),onclick:()=>{set({bg:i});}})));
+function applyBg(){ stage.dataset.bg=state.bg; [...bgd.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===state.bg))); ground.material.opacity=state.bg===3?.5:.28; }
+document.addEventListener('cfg',applyBg);
+
+function cfgPayload(){return {config:{...state,fabricName:FABRICS[state.fabric].name,colorName:FABRICS[state.fabric].colors[state.color][0]},price:price(state)};}
+function orderSwatch(){ const d=cfgPayload(); window.dispatchEvent(new CustomEvent('sofa:swatch',{detail:d})); parent!==window&&parent.postMessage({type:'sofa:swatch',...d},'*'); toast(`Free swatch requested: ${d.config.colorName} ${d.config.fabricName}`); }
+$('#btnSwatch').onclick=orderSwatch;
+$('#btnCart').onclick=()=>{ const d=cfgPayload(); window.dispatchEvent(new CustomEvent('sofa:addtocart',{detail:d})); parent!==window&&parent.postMessage({type:'sofa:addtocart',...d},'*'); toast('Added to cart · '+money(d.price)); };
+$('#btnShare').onclick=async()=>{ saveHash(); try{await navigator.clipboard.writeText(location.href);toast('Link copied');}catch{toast('Copy the URL from your address bar');} };
+$('#btnReset').onclick=()=>{ preview=null; set({...DEFAULTS}); toast('Reset to default'); };
+$('#btnGlb').onclick=()=>{ toast('Preparing 3D model…'); new GLTFExporter().parse(sofa,res=>{const b=new Blob([res],{type:'model/gltf-binary'});el('a',{href:URL.createObjectURL(b),download:'my-sofa.glb'}).click();toast('Exported .glb (opens in AR viewers)');},e=>toast('Export failed'),{binary:true}); };
+
+/* ---- URL persistence ---- */
+function saveHash(){ try{ history.replaceState(null,'','#'+btoa(JSON.stringify(state))); }catch{} }
+function loadHash(){ try{ const o=JSON.parse(atob(location.hash.slice(1))); for(const k of Object.keys(DEFAULTS)) if(k in o && typeof o[k]===typeof DEFAULTS[k]) state[k]=o[k];
+  if(!FABRICS[state.fabric]) state.fabric='linen'; state.color=Math.min(state.color,FABRICS[state.fabric].colors.length-1); state.finish=Math.min(state.finish,FINISHES.length-1); state.accent=Math.min(state.accent,ACCENTS.length-1); state.bg=Math.min(state.bg,3);
+  if(![2,3,4].includes(state.seats)) state.seats=3; }catch{} }
+
+/* ============================== LOOP ============================== */
+function resize(){ const w=stage.clientWidth,h=stage.clientHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.fov=w/h<.9?44:32; camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(stage);
+const v3=new THREE.Vector3();
+function project(p){ v3.copy(p).project(camera); return {x:(v3.x*.5+.5)*stage.clientWidth,y:(-v3.y*.5+.5)*stage.clientHeight,z:v3.z}; }
+let last=performance.now();
+function frame(now){
+  requestAnimationFrame(frame); if(document.hidden)return;
+  const dt=Math.min(.05,(now-last)/1000); last=now;
+  if(tween){ const k=Math.min(1,(now-tween.t0)/tween.dur),e=ease(k); camera.position.lerpVectors(tween.p0,tween.p1,e); controls.target.lerpVectors(tween.q0,tween.q1,e); if(k>=1)tween=null; }
+  const a=1-Math.pow(.0005,dt); curColor.lerp(tgtColor,a); curPillow.lerp(tgtPillow,a);
+  fabricMat.color.copy(curColor); fabricMat.sheenColor.copy(curColor).lerp(new THREE.Color(1,1,1),.55);
+  pillowMat.color.copy(curPillow); pillowMat.sheenColor.copy(curPillow).lerp(new THREE.Color(1,1,1),.55);
+  controls.update(); renderer.render(scene,camera);
+  const fwd=camera.position.z>-.3; // hide front-side hotspots when looking from behind
+  for(const {el:e,h} of hotEls){ const p=project(h.pos); e.style.transform=`translate(${p.x}px,${p.y}px)`; e.classList.toggle('hide',!fwd||p.z>1); }
+  if(dimsOn) dimLabels.forEach(l=>{const p=project(l._p);l.style.transform=`translate(${p.x}px,${p.y}px) translate(-50%,-50%)`;});
+}
+
+/* ============================== INIT ============================== */
+loadHash();
+resize();
+lastDims=build(); lastDist=distFor(lastDims.W,lastDims.D); fitDist=lastDist;
+controls.maxDistance=fitDist*1.9; controls.minDistance=1.0; controls.target.copy(center);
+camera.position.copy(center).add(new THREE.Vector3(.9,.55,1).normalize().multiplyScalar(fitDist*1.5)); // intro dolly-in
+flyTo(center.clone().add(new THREE.Vector3(...VIEWS.Angle.dir).normalize().multiplyScalar(fitDist)),center.clone(),1800);
+applyFabric(); applyLegs(); applyPillow(); curColor.copy(tgtColor); curPillow.copy(tgtPillow);
+buildHotspots(); renderSteps(); updatePrice(); applyBg();
+requestAnimationFrame(frame);
+requestAnimationFrame(()=>requestAnimationFrame(()=>$('#loading').classList.add('gone')));
+window.__sofa={state,set,THREE,scene,camera}; // debug / integration hook
+</script>
+</body>
+</html>
